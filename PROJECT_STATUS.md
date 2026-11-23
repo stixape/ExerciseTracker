@@ -26,6 +26,11 @@ See [architecture](ARCHITECTURE.md), [decisions](DECISIONS.md), [recovery instru
 - Browser coverage includes lockout after save and reload, midnight and carried-over workouts, reopening a day after deleting its saved workout, all five shared target types, per-set Previous results, and final-set changes with mixed eligibility. Tests also cover failed saves and migration of a mixed v8 plan with a running interval and queued backup.
 - The optional Supabase v8 policy migration and pgTAP assertions are checked in. The local environment had no Supabase or PostgreSQL test runtime.
 
+### Shared targets Pages release
+
+- The user approved a one-time, non-force push of `5737c76` to `refs/heads/main` at `https://github.com/stixape/ExerciseTracker.git` for the public Pages site. GitHub confirmed the ref update. [Pages run 45263414985](https://github.com/stixape/ExerciseTracker/actions/runs/45263414985) passed verification and deployed that commit.
+- A disposable Chrome profile loaded the [live app](https://stixape.github.io/ExerciseTracker/) with bundle `index-Db8gekPs.js` and cache `exercise-tracker-2c2a26a2d8b90e29`. A synthetic workout verified shared Plan fields, read-only weight, final-set controls, and the daily lockout after an offline reload.
+
 ## Interval verification on 2026-11-22
 
 - `npm run verify` passed with Node 24.19.0 and npm 11.17.0 in CI mode. Lint and the Pages build passed, along with 146 unit tests and 47 Chromium cases. The mobile-only viewport case skipped on desktop as intended. The local parallel run timed out in mobile Chromium and the one-worker CI run passed.
@@ -82,7 +87,7 @@ See [architecture](ARCHITECTURE.md), [decisions](DECISIONS.md), [recovery instru
 - No Supabase project/credentials or dedicated origin was configured. The checked-in pgTAP policy assertions were not executed. They require local Supabase/Postgres tooling. Run the SQL and live service checks before enabling the integration.
 - The historical data-loss cause is still unproven; no failed-device database or exact installed release was available. No existing user dataset was opened or altered during development. All destructive drills used synthetic, isolated storage.
 - Independent files protect against browser clearing, not necessarily device loss. Backup runs while the app is open and recovery reaches only the last independently verified copy. Provider-visible optional backup is not end-to-end encrypted.
-- No push destination/ref scope is approved. Follow AGENTS.md before any publishing, origin migration or external provisioning.
+- No standing push approval is recorded. Follow AGENTS.md before any publishing, origin migration or external provisioning.
 
 ## Next useful actions
 
