@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { formatDuration } from '../../domain/rest';
 import type { ActiveInterval, SessionSet } from '../../domain/types';
 
@@ -14,9 +14,14 @@ export function IntervalTimer({ interval, set, setCount, previous, ready, onDue,
   onSkip: () => void;
 }) {
   const [clock, setClock] = useState(Date.now);
+  const onDueRef = useRef(onDue);
   const deadline = interval.endsAt ? Date.parse(interval.endsAt) : undefined;
   const paused = deadline === undefined;
   const remaining = Math.max(0, Math.ceil((interval.remainingMs ?? Date.parse(interval.endsAt!) - clock) / 1000));
+
+  useEffect(() => {
+    onDueRef.current = onDue;
+  }, [onDue]);
 
   useEffect(() => {
     if (deadline === undefined) return;
@@ -33,12 +38,12 @@ export function IntervalTimer({ interval, set, setCount, previous, ready, onDue,
       timeout = window.setTimeout(() => {
         const lateBy = Date.now() - endsAt;
         if (lateBy < 0) schedule();
-        else onDue(delay > 0 && lateBy < 1000);
+        else onDueRef.current(delay > 0 && lateBy < 1000);
       }, Math.max(0, delay));
     }
     schedule();
     function catchUp() {
-      if (document.visibilityState === 'visible' && Date.now() >= endsAt) onDue(false);
+      if (document.visibilityState === 'visible' && Date.now() >= endsAt) onDueRef.current(false);
     }
     document.addEventListener('visibilitychange', catchUp);
     document.addEventListener('resume', catchUp);
@@ -51,7 +56,7 @@ export function IntervalTimer({ interval, set, setCount, previous, ready, onDue,
       window.removeEventListener('pageshow', catchUp);
       window.removeEventListener('focus', catchUp);
     };
-  }, [deadline, onDue, ready]);
+  }, [deadline, ready]);
 
   return (
     <article className="active-set-panel interval-panel" aria-label="Interval timer">

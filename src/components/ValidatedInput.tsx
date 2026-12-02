@@ -1,4 +1,5 @@
 import { useState, type InputHTMLAttributes } from 'react';
+import { hasControlCharacters } from '../domain/modifiers';
 
 type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'> & {
   value: string | number | undefined;
@@ -16,7 +17,7 @@ export function ValidatedInput({ value, onValue, optional = false, whole = false
   const numeric = props.type === 'number';
   function isValid(text: string) {
     if (text === '') return optional;
-    if (!numeric) return Boolean(text.trim()) && text.length <= 500;
+    if (!numeric) return Boolean(text.trim()) && text.length <= 500 && !hasControlCharacters(text);
     const number = Number(text);
     return Number.isFinite(number) && number >= Number(props.min ?? -Infinity) &&
       number <= Number(props.max ?? Infinity) && (!whole || Number.isInteger(number));

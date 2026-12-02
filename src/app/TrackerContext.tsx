@@ -9,7 +9,7 @@ import { ImportBackup } from '../components/ImportBackup';
 import { CheckpointBrowser } from '../components/BackupPanel';
 import { RemoteBackupPanel } from '../components/RemoteBackupPanel';
 import { backupToFolder } from '../lib/fileBackups';
-import { backupToRemote, remoteConfiguration } from '../lib/remoteBackups';
+import { backupToRemote, isRemoteBackupActive, remoteConfiguration } from '../lib/remoteBackups';
 import { flushWorkoutBackups, workoutBackupMessage, type WorkoutBackupResult } from '../lib/workoutBackups';
 
 export const LOCAL_USER_ID = 'local-user';
@@ -106,8 +106,10 @@ export function TrackerProvider({ children }: { children: ReactNode }) {
     window.addEventListener('backup-target-changed', trigger);
     window.addEventListener('online', trigger);
     const timer = snapshot ? window.setTimeout(async () => {
-      try { if (await backupToRemote(snapshot) && !cancelled) setBackupError(''); }
-      catch { if (!cancelled) setBackupError('A remote backup could not be verified. Your local save is intact. Reconnect your remote account in Settings.'); }
+      try {
+        const uploaded = await backupToRemote(snapshot);
+        if (!cancelled && (uploaded || !(await isRemoteBackupActive()))) setBackupError('');
+      } catch { if (!cancelled) setBackupError('A remote backup could not be verified. Your local save is intact. Reconnect your remote account in Settings.'); }
     }, reasonRef.current === 'set' || reasonRef.current === 'workout' ? 0 : 1_000) : undefined;
     return () => {
       cancelled = true;

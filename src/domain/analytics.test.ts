@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { calculatePersonalBests, calculateSetVolume, calculateVolumeTrend, detectPlateaus } from './analytics';
+import { calculatePersonalBests, calculateSetVolume, calculateVolumeTrend, detectPlateaus, scoreBandSet } from './analytics';
+import { defaultBandColours } from './sampleData';
 import type { SessionSet, WorkoutSession } from './types';
 
 function session(
@@ -118,5 +119,42 @@ describe('analytics', () => {
 
   it('rejects nonsensical plateau thresholds', () => {
     expect(() => detectPlateaus([], 1)).toThrow('Appearance threshold');
+  });
+
+  it('uses band strength ordering for band PBs and plateau detection', () => {
+    function bandSession(id: string, bandColourIds: string[], reps: number, date: string): WorkoutSession {
+      const base = session(id, 0, reps, date, { exerciseId: 'band-pull', exerciseName: 'Band Pull' });
+      base.snapshot.exercises[0].mode = 'band_reps';
+      base.snapshot.exercises[0].sets[0].target = { bandColourIds, reps };
+      base.sets[0] = {
+        ...base.sets[0],
+        mode: 'band_reps',
+        target: { bandColourIds, reps },
+        actual: { bandColourIds, reps },
+      };
+      return base;
+    }
+
+    const sessions = [
+      bandSession('one', ['band_yellow'], 10, '2026-01-01T10:00:00Z'),
+      bandSession('two', ['band_green'], 10, '2026-01-08T10:00:00Z'),
+      bandSession('three', ['band_black'], 10, '2026-01-15T10:00:00Z'),
+    ];
+
+    expect(scoreBandSet(sessions[2].sets[0], defaultBandColours)).toBeGreaterThan(
+      scoreBandSet(sessions[0].sets[0], defaultBandColours),
+    );
+    expect(detectPlateaus(sessions, 3, defaultBandColours)).toEqual([]);
+    const bests = calculatePersonalBests(sessions, defaultBandColours);
+    expect(bests[0]?.achievedAt).toBe('2026-01-15T10:00:00Z');
+  });
+
+  it('orders appearances chronologically across different timezone offsets', () => {
+    const sessions = [
+      session('one', 60, 8, '2026-01-01T12:00:00+02:00'),
+      session('two', 65, 8, '2026-01-01T11:00:00Z'),
+      session('three', 65, 8, '2026-01-08T10:00:00Z'),
+    ];
+    expect(detectPlateaus(sessions)).toEqual([]);
   });
 });

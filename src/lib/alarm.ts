@@ -81,12 +81,29 @@ function primeSound(sound: Sound): void {
   }
 }
 
+const RESUME_TIMEOUT_MS = 500;
+
+async function resumeContext(context: AudioContext): Promise<void> {
+  if (context.state !== 'suspended') return;
+  let timer: number | undefined;
+  try {
+    await Promise.race([
+      context.resume(),
+      new Promise<never>((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error('AudioContext resume timed out.')), RESUME_TIMEOUT_MS);
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function playSound(sound: Sound, isCurrent = () => true): Promise<void> {
   if (typeof window === 'undefined') return;
   const context = getAudioContext();
   if (context) {
     try {
-      if (context.state === 'suspended') await context.resume();
+      await resumeContext(context);
       const buffer = await loadBuffer(context, sound);
       if (!isCurrent()) return;
       const source = context.createBufferSource();
@@ -131,8 +148,6 @@ export function playIntervalFinishAlarm(): Promise<void> {
 
 export async function playRestAlarm(): Promise<void> {
   if (typeof window === 'undefined') return;
-  await playSound(restAlarm);
-
   if ('vibrate' in navigator) {
     try {
       navigator.vibrate([160, 80, 160]);
@@ -140,4 +155,6 @@ export async function playRestAlarm(): Promise<void> {
       // Vibration is best-effort and can be blocked by browser policy.
     }
   }
+
+  await playSound(restAlarm);
 }

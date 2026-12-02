@@ -10,11 +10,14 @@ export default defineConfig(({ mode }) => {
   if (key) {
     const app = new URL(env.VITE_BACKUP_APP_ORIGIN);
     const api = new URL(env.VITE_BACKUP_SUPABASE_URL);
-    if (app.hostname.endsWith('.github.io') || api.protocol !== 'https:') throw new Error('Remote backups require a dedicated app origin and HTTPS API.');
+    const isLocalApp = app.hostname === '127.0.0.1' || app.hostname === 'localhost';
+    if (app.hostname.endsWith('.github.io') || (app.protocol !== 'https:' && !isLocalApp) || api.protocol !== 'https:') {
+      throw new Error('Remote backups require a dedicated HTTPS app origin and HTTPS API.');
+    }
     backupOrigin = api.origin;
   }
   return {
-  base: '/ExerciseTracker/',
+  base: env.VITE_APP_BASE || '/ExerciseTracker/',
   plugins: [react(), { name: 'private-backup-csp', transformIndexHtml(html) {
     return backupOrigin ? html.replace("connect-src 'self'", "connect-src 'self' " + backupOrigin) : html;
   } }],

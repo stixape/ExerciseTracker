@@ -1,10 +1,19 @@
 import { sameBandSelection } from './bands';
 import { createId } from './ids';
 import { modifierValue } from './modifiers';
-import type { AppData, SetValues, TemplateExercise, TemplateSet } from './types';
+import type { AppData, SetValues, TemplateDay, TemplateExercise, TemplateSet } from './types';
 
 export const MAX_EXERCISE_SETS = 100;
 export const MAX_WORKOUT_SETS = 10_000;
+
+export function planStartIssue(day: TemplateDay): string | undefined {
+  if (day.exercises.some((exercise) => exercise.mode === 'band_reps' && !exercise.sets[0]?.target.bandColourIds?.length)) {
+    return 'Choose a band colour in Plan to start today’s workout.';
+  }
+  if (day.exercises.reduce((total, exercise) => total + exercise.sets.length, 0) > MAX_WORKOUT_SETS) {
+    return 'Reduce the number of sets in Plan to start today’s workout.';
+  }
+}
 
 type SetTarget = Pick<TemplateSet, 'target' | 'rangeMax'>;
 

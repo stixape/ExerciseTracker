@@ -58,7 +58,8 @@ export function BackupPanel() {
       try {
         const [file, remote, directory, workout] = await Promise.all([offlineDb.preferences.get('last-file-backup'), offlineDb.preferences.get('last-remote-backup'), offlineDb.preferences.get('backup-directory'), offlineDb.preferences.get('last-workout-backup')]);
         const latest = [file?.value as VerifiedFileBackup | undefined, workout?.value as VerifiedFileBackup | undefined]
-          .sort((left, right) => (right?.revision ?? -1) - (left?.revision ?? -1))[0];
+          .sort((left, right) => (right?.revision ?? -1) - (left?.revision ?? -1) ||
+            (right ? Date.parse(right.verifiedAt) : 0) - (left ? Date.parse(left.verifiedAt) : 0))[0];
         if (!cancelled) { setFileBackup(latest); setRemoteBackup(remote?.value as VerifiedFileBackup | undefined); setFolder(Boolean(directory?.value)); }
       } catch { if (!cancelled) setMessage('Backup status is unavailable.'); }
     }
@@ -97,7 +98,11 @@ export function BackupPanel() {
         }} /></label>
         {supportsFolderBackup() && <button type="button" disabled={disabled} onClick={() => void run(async () => { await selectBackupFolder(); setMessage('Folder connected. Automatic workout backups run while the app is open.'); })}>{folder ? 'Reconnect backup folder' : 'Choose backup folder'}</button>}
         {folder && <>
-          <button type="button" disabled={disabled} onClick={() => void run(async () => { await backupToFolder(snapshot!); setMessage('Folder backup verified.'); })}>Back up to folder now</button>
+          <button type="button" disabled={disabled} onClick={() => void run(async () => {
+            const verified = await backupToFolder(snapshot!);
+            if (!verified) throw new Error('No backup folder is connected.');
+            setMessage('Folder backup verified.');
+          })}>Back up to folder now</button>
           <button type="button" disabled={disabled} onClick={() => void run(async () => { await disconnectBackupFolder(); setMessage('Folder disconnected. Existing files were kept.'); })}>Disconnect folder</button>
         </>}
         <button type="button" disabled={disabled} onClick={() => void run(async () => setPersistence(await requestPersistence()))}>Request browser storage protection</button>

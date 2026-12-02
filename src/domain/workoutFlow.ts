@@ -1,4 +1,4 @@
-import { sameBandSelection } from './bands';
+import { bandStrength, sameBandSelection } from './bands';
 import { changeModifierValue, formatModifierValues, modifierValue } from './modifiers';
 import { replaceExerciseTarget } from './plan';
 import { formatTargetRange, rangeMetric } from './targetRange';
@@ -10,14 +10,6 @@ export type { PlannedSetProgression } from './types';
 
 export function getCurrentSessionSet(session: WorkoutSession): SessionSet | undefined {
   return session.sets.find((set) => !set.completedAt);
-}
-
-export function getWheelValues(max: number): number[] {
-  return Array.from({ length: max + 1 }, (_, index) => index);
-}
-
-export function getRepWheelMax(set: SessionSet, fallback = 50): number {
-  return Math.max(0, Math.floor(fallback), Math.floor(set.target.reps ?? 0));
 }
 
 export function getFinalExerciseSets(session: WorkoutSession): Map<string, SessionSet> {
@@ -39,10 +31,6 @@ export function stageSetProgression(
   const errors = validatePlannedSetProgression(set.mode, changes, knownBandColourIds);
   if (errors.length) throw new RangeError(errors.join(' '));
   return { ...set, proposedNextTarget: structuredClone(changes) };
-}
-
-function bandStrength(ids: string[] | undefined, palette: BandColour[]): number {
-  return palette.reduce((strength, band, index) => strength + (ids?.includes(band.id) ? index + 1 : 0), 0);
 }
 
 function metRecordedTarget(set: SessionSet, fields: Modifier[] | undefined, bands: BandColour[]): boolean {

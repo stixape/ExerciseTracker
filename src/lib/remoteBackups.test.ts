@@ -11,6 +11,8 @@ describe('optional remote boundary', () => {
   it('requires an exact configured dedicated origin', () => {
     expect(remoteConfiguration(config, 'https://tracker.example')).toEqual({ url: 'https://example.supabase.co', key: 'sb_publishable_example' });
     expect(remoteConfiguration(config, 'https://other.example')).toBeNull();
+    expect(remoteConfiguration({ ...config, VITE_BACKUP_APP_ORIGIN: 'http://tracker.example' }, 'http://tracker.example')).toBeNull();
+    expect(remoteConfiguration({ ...config, VITE_BACKUP_APP_ORIGIN: 'http://localhost:5173' }, 'http://localhost:5173')).toEqual({ url: 'https://example.supabase.co', key: 'sb_publishable_example' });
     expect(remoteConfiguration({ ...config, VITE_BACKUP_APP_ORIGIN: 'https://stixape.github.io' }, 'https://stixape.github.io')).toBeNull();
     expect(remoteConfiguration({ ...config, VITE_BACKUP_SUPABASE_PUBLISHABLE_KEY: 'sb_secret_forbidden' }, 'https://tracker.example')).toBeNull();
     expect(remoteConfiguration({}, 'https://tracker.example')).toBeNull();

@@ -77,4 +77,22 @@ describe('rest alarm', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(start).toHaveBeenCalledTimes(1);
   });
+
+  it('vibrates immediately and falls back if AudioContext.resume hangs', async () => {
+    vi.useFakeTimers();
+    try {
+      const { resume, fallbackPlay } = installAudioEnvironment();
+      resume.mockImplementation(() => new Promise(() => undefined));
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(successfulResponse()));
+      const { playRestAlarm } = await import('./alarm');
+
+      const pending = playRestAlarm();
+      expect(navigator.vibrate).toHaveBeenCalledWith([160, 80, 160]);
+      await vi.advanceTimersByTimeAsync(500);
+      await pending;
+      expect(fallbackPlay).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

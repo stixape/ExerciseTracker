@@ -26,8 +26,8 @@ async function listFiles(directory: BackupDirectory): Promise<WorkoutFile[]> {
 }
 
 async function verifyOwnedFile(file: WorkoutFile, snapshot?: AppSnapshot): Promise<VerifiedFileBackup | undefined> {
-  const raw = await (await file.handle.getFile()).text();
   try {
+    const raw = await (await file.handle.getFile()).text();
     const verified = await verifyBackupFile(raw, snapshot);
     return verified.snapshotId === file.snapshotId && verified.revision === file.revision ? verified : undefined;
   } catch { return undefined; }

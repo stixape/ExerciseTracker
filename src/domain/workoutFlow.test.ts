@@ -6,8 +6,6 @@ import {
   applySessionProgressions,
   formatSetTarget,
   getCurrentSessionSet,
-  getRepWheelMax,
-  getWheelValues,
   reviewExerciseProgression,
   stageSetProgression,
 } from './workoutFlow';
@@ -47,25 +45,6 @@ describe('focused workout flow helpers', () => {
 
     expect(formatSetTarget(timedSet, defaultBandColours)).toBe('45 seconds');
     expect(formatSetTarget(bandSet, defaultBandColours)).toBe('Red x 10 reps');
-  });
-
-  it('creates inclusive scroll wheel values within the configured limits', () => {
-    const reps = getWheelValues(50);
-    const seconds = getWheelValues(300);
-
-    expect(reps[0]).toBe(0);
-    expect(reps.at(-1)).toBe(50);
-    expect(reps).toHaveLength(51);
-    expect(seconds[0]).toBe(0);
-    expect(seconds.at(-1)).toBe(300);
-    expect(seconds).toHaveLength(301);
-  });
-
-  it('allows over-performance beyond the current rep target', () => {
-    const session = createSessionFromDay(createDefaultTemplate().days[0]);
-
-    expect(getRepWheelMax(session.sets[0])).toBe(50);
-    expect(getRepWheelMax({ ...session.sets[0], target: { ...session.sets[0].target, reps: 75 } })).toBe(75);
   });
 
   it('applies final-set increases to all sets after saving a complete workout', () => {

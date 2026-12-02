@@ -1,7 +1,15 @@
 import type { AppData, BandColour } from './types';
 
 export function sameBandSelection(left: string[] = [], right: string[] = []): boolean {
-  return left.length === right.length && left.every((id) => right.includes(id));
+  const leftSet = new Set(left);
+  const rightSet = new Set(right);
+  return leftSet.size === rightSet.size && [...leftSet].every((id) => rightSet.has(id));
+}
+
+export function bandStrength(ids: string[] | undefined, palette: BandColour[]): number {
+  if (!ids?.length) return 0;
+  const selected = new Set(ids);
+  return palette.reduce((strength, band, index) => strength + (selected.has(band.id) ? index + 1 : 0), 0);
 }
 
 export function reorderBandColours(bands: BandColour[], bandId: string, targetBandId: string): BandColour[] {

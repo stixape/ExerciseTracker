@@ -48,6 +48,28 @@ async function cacheFirst(request) {
   return response;
 }
 
+async function rangeResponse(request) {
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(request, { ignoreVary: true });
+  if (!cached) return fetch(request);
+
+  const buffer = await cached.arrayBuffer();
+  const total = buffer.byteLength;
+  const match = /^bytes=(\d+)-(\d*)$/i.exec(request.headers.get('range') ?? '');
+  if (!match) return cached;
+
+  const start = Number(match[1]);
+  const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+  if (start >= total || end < start) {
+    return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } });
+  }
+  const headers = new Headers(cached.headers);
+  headers.set('Content-Range', `bytes ${start}-${end}/${total}`);
+  headers.set('Content-Length', String(end - start + 1));
+  headers.set('Accept-Ranges', 'bytes');
+  return new Response(buffer.slice(start, end + 1), { status: 206, statusText: 'Partial Content', headers });
+}
+
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
 
@@ -60,7 +82,5 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (!event.request.headers.has('range')) {
-    event.respondWith(cacheFirst(event.request));
-  }
+  event.respondWith(event.request.headers.has('range') ? rangeResponse(event.request) : cacheFirst(event.request));
 });

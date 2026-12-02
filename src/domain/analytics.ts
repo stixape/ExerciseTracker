@@ -1,4 +1,5 @@
-import type { PersonalBest, Plateau, SessionSet, WorkoutSession } from './types';
+import { bandStrength } from './bands';
+import type { BandColour, PersonalBest, Plateau, SessionSet, WorkoutSession } from './types';
 
 function completedSets(sessions: WorkoutSession[]): SessionSet[] {
   return sessions
@@ -19,10 +20,17 @@ export function calculateSetVolume(set: SessionSet): number {
   return safeMetric(set.actual.weightKg) * getPerformedRepCount(set);
 }
 
-function scoreSet(set: SessionSet): number {
+export function scoreBandSet(set: SessionSet, bandColours: BandColour[] = []): number {
+  const strength = bandColours.length
+    ? bandStrength(set.actual.bandColourIds, bandColours)
+    : (set.actual.bandColourIds?.length ?? 0);
+  return strength * 10_000 + getPerformedRepCount(set);
+}
+
+function scoreSet(set: SessionSet, bandColours: BandColour[] = []): number {
   if (set.mode === 'weighted_reps') return calculateSetVolume(set);
   if (set.mode === 'timed_hold') return safeMetric(set.actual.seconds);
-  return getPerformedRepCount(set) + (set.actual.bandColourIds?.length ?? 0) * 100;
+  return scoreBandSet(set, bandColours);
 }
 
 function exerciseKey(set: SessionSet): string {
@@ -34,7 +42,7 @@ function repsLabel(set: SessionSet): string {
   return `${safeMetric(set.actual.reps)}`;
 }
 
-export function calculatePersonalBests(sessions: WorkoutSession[]): PersonalBest[] {
+export function calculatePersonalBests(sessions: WorkoutSession[], bandColours: BandColour[] = []): PersonalBest[] {
   const bests = new Map<string, PersonalBest>();
   const weightTieVolumes = new Map<string, number>();
 
@@ -91,7 +99,7 @@ export function calculatePersonalBests(sessions: WorkoutSession[]): PersonalBest
 
     if (set.mode === 'band_reps') {
       const key = `${identity}:bands`;
-      const score = scoreSet(set);
+      const score = scoreSet(set, bandColours);
       const current = bests.get(key);
       if (!current || score > current.value) {
         const bandCount = set.actual.bandColourIds?.length ?? 0;
@@ -107,7 +115,7 @@ export function calculatePersonalBests(sessions: WorkoutSession[]): PersonalBest
     }
   }
 
-  return [...bests.values()].sort((a, b) => b.achievedAt.localeCompare(a.achievedAt));
+  return [...bests.values()].sort((a, b) => Date.parse(b.achievedAt) - Date.parse(a.achievedAt));
 }
 
 export function calculateVolumeTrend(sessions: WorkoutSession[]): Array<{ date: string; volume: number }> {
@@ -131,7 +139,7 @@ interface ExerciseAppearance {
   set: SessionSet;
 }
 
-export function detectPlateaus(sessions: WorkoutSession[], appearanceThreshold = 3): Plateau[] {
+export function detectPlateaus(sessions: WorkoutSession[], appearanceThreshold = 3, bandColours: BandColour[] = []): Plateau[] {
   if (!Number.isInteger(appearanceThreshold) || appearanceThreshold < 2) {
     throw new RangeError('Appearance threshold must be a whole number of 2 or higher.');
   }
@@ -143,12 +151,12 @@ export function detectPlateaus(sessions: WorkoutSession[], appearanceThreshold =
     for (const set of session.sets.filter((item) => item.completedAt && item.mode !== 'other' && item.mode !== 'interval')) {
       const key = exerciseKey(set);
       const current = bestForSession.get(key);
-      if (!current || scoreSet(set) > scoreSet(current)) bestForSession.set(key, set);
+      if (!current || scoreSet(set, bandColours) > scoreSet(current, bandColours)) bestForSession.set(key, set);
     }
 
     for (const [key, set] of bestForSession) {
       const appearance: ExerciseAppearance = {
-        score: scoreSet(set),
+        score: scoreSet(set, bandColours),
         occurredAt: session.completedAt!,
         set,
       };
@@ -158,7 +166,7 @@ export function detectPlateaus(sessions: WorkoutSession[], appearanceThreshold =
 
   const plateaus: Plateau[] = [];
   for (const appearances of grouped.values()) {
-    const sorted = [...appearances].sort((a, b) => a.occurredAt.localeCompare(b.occurredAt));
+    const sorted = [...appearances].sort((a, b) => Date.parse(a.occurredAt) - Date.parse(b.occurredAt));
     if (sorted.length < appearanceThreshold) continue;
 
     const recent = sorted.slice(-appearanceThreshold);

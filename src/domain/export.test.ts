@@ -44,4 +44,15 @@ describe('exports', () => {
     expect(formatLocalCalendarDate(localDate.toISOString())).toBe('2026-07-05');
     expect(formatLocalCalendarDate('not-a-date')).toBe('');
   });
+
+  it('prefers workoutDate and quotes carriage returns in CSV exports', () => {
+    const session = createSessionFromDay(createDefaultTemplate().days[0], new Date(2026, 10, 24, 9, 0), '2026-11-23');
+    session.sets = [{ ...session.sets[0], exerciseName: 'Line1\rLine2' }];
+
+    const csv = createCsvExport([session]);
+    const [, row] = csv.split('\n');
+
+    expect(row).toContain(',2026-11-23,');
+    expect(row).toContain('"Line1\rLine2"');
+  });
 });

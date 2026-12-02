@@ -9,7 +9,7 @@ function csvEscape(value: string | number | undefined): string {
   const rawText = value === undefined ? '' : String(value);
   // Spreadsheet programs may execute cells beginning with these characters as formulas.
   const text = /^\s*[=+\-@]/.test(rawText) ? `'${rawText}` : rawText;
-  if (/[",\n]/.test(text)) return `"${text.replaceAll('"', '""')}"`;
+  if (/[",\r\n]/.test(text)) return `"${text.replaceAll('"', '""')}"`;
   return text;
 }
 
@@ -72,7 +72,7 @@ export function createCsvExport(sessions: WorkoutSession[]): string {
       const fields = set.mode === 'other' ? session.snapshot.exercises[set.exerciseIndex]?.modifiers : undefined;
       rows.push([
         session.id,
-        formatLocalCalendarDate(session.startedAt),
+        session.workoutDate ?? formatLocalCalendarDate(session.startedAt),
         session.label,
         set.exerciseName,
         set.exerciseId,

@@ -17,21 +17,22 @@ import {
 } from 'lucide-react';
 import { LOCAL_USER_ID, TrackerProvider, useTracker } from './app/TrackerContext';
 import { EmptyState, PageTitle } from './components/PageTitle';
-import { calculateSetVolume, detectPlateaus, getPerformedRepCount } from './domain/analytics';
+import { calculateSetVolume, detectPlateaus, scoreBandSet } from './domain/analytics';
 import { archiveBandColour, reorderBandColours } from './domain/bands';
 import { getTemplateDayForToday, getTodayWeekday, hasSavedWorkoutOn, localWorkoutDate, sessionWorkoutDate, weekdayName } from './domain/calendar';
 import { createCsvExport, downloadTextFile } from './domain/export';
 import { createId } from './domain/ids';
-import { MAX_EXERCISE_SETS, MAX_WORKOUT_SETS, replaceExerciseTarget, resizeExerciseSets } from './domain/plan';
+import { MAX_EXERCISE_SETS, MAX_WORKOUT_SETS, planStartIssue, replaceExerciseTarget, resizeExerciseSets } from './domain/plan';
 import { createDefaultAppData } from './domain/sampleData';
 import { createSessionFromDay, updateExerciseNotes } from './domain/session';
-import { changeModifierValue, MAX_REST_SECONDS, modifierValue } from './domain/modifiers';
+import { changeModifierValue, hasControlCharacters, MAX_REST_SECONDS, modifierValue } from './domain/modifiers';
 import { DEFAULT_INTERVAL_SECONDS, MAX_INTERVAL_SECONDS } from './domain/interval';
 import { rangeMetric } from './domain/targetRange';
 import type {
   BandColour,
   MetricMode,
   Modifier,
+  Plateau,
   SessionSet,
   SetValues,
   TemplateDay,
@@ -212,15 +213,6 @@ function WorkoutLanding() {
       </footer>
     </section>
   );
-}
-
-function planStartIssue(day: TemplateDay): string | undefined {
-  if (day.exercises.some((exercise) => exercise.mode === 'band_reps' && !exercise.sets[0]?.target.bandColourIds?.length)) {
-    return 'Choose a band colour in Plan to start today’s workout.';
-  }
-  if (day.exercises.reduce((total, exercise) => total + exercise.sets.length, 0) > MAX_WORKOUT_SETS) {
-    return 'Reduce the number of sets in Plan to start today’s workout.';
-  }
 }
 
 function MetricTile({ label, value }: { label: string; value: number }) {
@@ -643,8 +635,10 @@ function ProgressPage() {
   const [selectedExerciseId, setSelectedExerciseId] = useState(selectedDay?.exercises[0]?.id ?? '');
   const selectedExercise = selectedDay?.exercises.find((exercise) => exercise.id === selectedExerciseId) ?? selectedDay?.exercises[0];
   const daySessions = selectedDay ? getSessionsForDay(data.sessions, selectedDay) : [];
-  const exerciseSummaries = selectedDay?.exercises.map((exercise) => buildExerciseSummary(exercise, daySessions, data.bandColours)) ?? [];
+  const dayPlateaus = detectPlateaus(daySessions, 3, data.bandColours);
+  const exerciseSummaries = selectedDay?.exercises.map((exercise) => buildExerciseSummary(exercise, daySessions, data.bandColours, dayPlateaus)) ?? [];
   const selectedSummary = exerciseSummaries.find((summary) => summary.exercise.id === selectedExercise?.id) ?? exerciseSummaries[0];
+  const sortedSessions = [...data.sessions].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
 
   function chooseDay(day: TemplateDay) {
     setSelectedDayId(day.id);
@@ -655,7 +649,7 @@ function ProgressPage() {
     const session = data.sessions.find((item) => item.id === sessionId);
     if (!session) return;
 
-    const confirmed = window.confirm(`Delete the ${session.label} session from ${formatDate(session.startedAt)}? This removes its progress data from this device.`);
+    const confirmed = window.confirm(`Delete the ${session.label} session from ${formatWorkoutDate(session)}? This removes its progress data from this device.`);
     if (!confirmed) return;
 
     saveData((current) => ({
@@ -772,7 +766,7 @@ function ProgressPage() {
             {selectedSummary.history.length ? (
               <div className="result-list compact">
                 {selectedSummary.history.map((entry) => (
-                  <div className="history-row" key={`${entry.sessionId}-${entry.values}`}>
+                  <div className="history-row" key={entry.sessionId}>
                     <strong>{entry.date}</strong>
                     <span>{entry.values}</span>
                   </div>
@@ -793,14 +787,14 @@ function ProgressPage() {
           <MetricTile label="Completed sessions" value={data.sessions.filter((session) => session.completedAt).length} />
           <MetricTile label="Completed sets" value={data.sessions.reduce((total, session) => total + session.sets.filter((set) => set.completedAt).length, 0)} />
         </div>
-        {data.sessions.length ? (
+        {sortedSessions.length ? (
           <div className="result-list">
-            {data.sessions.map((session) => (
+            {sortedSessions.map((session) => (
               <div className="session-history-row" key={session.id}>
                 <div>
                   <strong>{session.label}</strong>
                   <span>
-                    {formatDate(session.startedAt)} - {session.sets.filter((set) => set.completedAt).length} sets
+                    {formatWorkoutDate(session)} - {session.sets.filter((set) => set.completedAt).length} sets
                   </span>
                   <details className="recorded-session">
                     <summary>View recorded sets</summary>
@@ -811,7 +805,7 @@ function ProgressPage() {
                     </div>)}
                   </details>
                 </div>
-                <button className="icon-button danger" type="button" aria-label={`Delete ${session.label} session from ${formatDate(session.startedAt)}`} onClick={() => deleteSession(session.id)}>
+                <button className="icon-button danger" type="button" aria-label={`Delete ${session.label} session from ${formatWorkoutDate(session)}`} onClick={() => deleteSession(session.id)}>
                   <Trash2 size={17} />
                 </button>
               </div>
@@ -830,12 +824,16 @@ function getSessionsForDay(sessions: WorkoutSession[], day: TemplateDay): Workou
     .filter(
       (session) => session.completedAt && (session.templateDayId ? session.templateDayId === day.id : session.label === day.label),
     )
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt));
 }
 
-function buildExerciseSummary(exercise: TemplateExercise, daySessions: WorkoutSession[], bandColours: BandColour[]): ExerciseSummary {
+function buildExerciseSummary(
+  exercise: TemplateExercise,
+  daySessions: WorkoutSession[],
+  bandColours: BandColour[],
+  plateaus: Plateau[],
+): ExerciseSummary {
   const completedSets = daySessions.flatMap((session) => session.sets.filter((set) => set.completedAt && setMatchesExercise(set, exercise)));
-  const plateaus = detectPlateaus(daySessions);
   const plateau = plateaus.find(
     (item) => item.mode === exercise.mode && (item.exerciseId ? item.exerciseId === exercise.id : item.exerciseName === exercise.name),
   );
@@ -849,7 +847,7 @@ function buildExerciseSummary(exercise: TemplateExercise, daySessions: WorkoutSe
     history: daySessions
       .map((session) => ({
         sessionId: session.id,
-        date: formatDate(session.startedAt),
+        date: formatWorkoutDate(session),
         values: session.sets
           .filter((set) => set.completedAt && setMatchesExercise(set, exercise))
           .map((set) => formatSetActual(set, bandColours, session.snapshot.exercises[set.exerciseIndex]?.modifiers))
@@ -869,7 +867,7 @@ function buildWeightTrend(exercise: TemplateExercise, daySessions: WorkoutSessio
         .filter((set) => set.completedAt && setMatchesExercise(set, exercise) && set.actual.weightKg !== undefined)
         .map((set) => set.actual.weightKg ?? 0);
       return {
-        date: formatShortDate(session.startedAt),
+        date: formatShortWorkoutDate(session),
         weightKg: Math.max(0, ...weights),
       };
     })
@@ -900,8 +898,8 @@ function WeightTrendChart({ data }: { data: Array<{ date: string; weightKg: numb
         <line x1={padding} y1={height - padding} x2={width - padding} y2={height - padding} />
         <line x1={padding} y1={padding} x2={padding} y2={height - padding} />
         <polyline points={polyline} />
-        {points.map((point) => (
-          <g key={`${point.date}-${point.weightKg}`}>
+        {points.map((point, index) => (
+          <g key={`${point.date}-${point.weightKg}-${index}`}>
             <circle cx={point.x} cy={point.y} r="4" />
             <text x={point.x} y={point.y - 9} textAnchor="middle">
               {point.weightKg}
@@ -954,11 +952,7 @@ function getPersonalBestLabels(mode: MetricMode, sets: SessionSet[], bandColours
     return [`Time PB: ${longest.actual.seconds ?? 0}s`];
   }
 
-  const bestBandSet = [...sets].sort((a, b) => {
-    const scoreA = (a.actual.bandColourIds?.length ?? 0) * 100 + getPerformedRepCount(a);
-    const scoreB = (b.actual.bandColourIds?.length ?? 0) * 100 + getPerformedRepCount(b);
-    return scoreB - scoreA;
-  })[0];
+  const bestBandSet = [...sets].sort((a, b) => scoreBandSet(b, bandColours) - scoreBandSet(a, bandColours))[0];
   return [`Band PB: ${formatBandNames(bestBandSet.actual.bandColourIds ?? [], bandColours)} x ${formatActualReps(bestBandSet)}`];
 }
 
@@ -970,12 +964,17 @@ function formatModeLabel(mode: MetricMode): string {
   return 'Bands';
 }
 
-function formatDate(value: string): string {
-  return new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+function parseLocalDate(dateText: string): Date {
+  const [year, month, day] = dateText.split('-').map(Number);
+  return new Date(year, month - 1, day);
 }
 
-function formatShortDate(value: string): string {
-  return new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+function formatWorkoutDate(session: WorkoutSession): string {
+  return parseLocalDate(sessionWorkoutDate(session)).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
+function formatShortWorkoutDate(session: WorkoutSession): string {
+  return parseLocalDate(sessionWorkoutDate(session)).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
 function SettingsPage() {
@@ -985,6 +984,8 @@ function SettingsPage() {
   const [bandMessage, setBandMessage] = useState<{ tone: 'success' | 'error'; text: string }>();
   const [dataMessage, setDataMessage] = useState<{ tone: 'success' | 'error'; text: string }>();
   const [draggingBandId, setDraggingBandId] = useState<string>();
+  const [dragBandOrder, setDragBandOrder] = useState<BandColour[]>();
+  const dragBandOrderRef = useRef<BandColour[] | undefined>(undefined);
 
   async function addBand() {
     const trimmedName = bandName.trim();
@@ -993,7 +994,12 @@ function SettingsPage() {
       return;
     }
 
-    if (data.bandColours.some((band) => band.name.toLowerCase() === trimmedName.toLowerCase())) {
+    if (hasControlCharacters(trimmedName)) {
+      setBandMessage({ tone: 'error', text: 'Band names cannot contain control characters.' });
+      return;
+    }
+
+    if (data.bandColours.some((band) => band.name.trim().toLocaleLowerCase() === trimmedName.toLocaleLowerCase())) {
       setBandMessage({ tone: 'error', text: 'A band with that name already exists. If archived, restore it below.' });
       return;
     }
@@ -1078,7 +1084,7 @@ function SettingsPage() {
         </div>
         <p className="muted-text band-order-help">Order bands from lightest to strongest for Next time. A combination adds the ranks of its bands.</p>
         <div className="band-list">
-          {data.bandColours.filter((band) => !band.archived).map((band) => (
+          {(dragBandOrder ?? data.bandColours).filter((band) => !band.archived).map((band) => (
             <div
               className={draggingBandId === band.id ? 'band-row dragging' : 'band-row'}
               key={band.id}
@@ -1106,19 +1112,41 @@ function SettingsPage() {
                   if (event.pointerType === 'mouse') return;
                   event.currentTarget.setPointerCapture(event.pointerId);
                   setDraggingBandId(band.id);
+                  dragBandOrderRef.current = data.bandColours;
+                  setDragBandOrder(data.bandColours);
                 }}
                 onPointerMove={(event) => {
                   if (event.pointerType === 'mouse' || draggingBandId !== band.id) return;
                   const target = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('.band-row');
                   const targetBandId = target?.dataset.bandId;
-                  if (targetBandId) moveBand(band.id, targetBandId);
+                  if (!targetBandId || targetBandId === band.id) return;
+                  const current = dragBandOrderRef.current ?? data.bandColours;
+                  const next = reorderBandColours(current, band.id, targetBandId);
+                  if (next !== current) {
+                    dragBandOrderRef.current = next;
+                    setDragBandOrder(next);
+                  }
                 }}
                 onPointerUp={(event) => {
                   if (event.pointerType === 'mouse') return;
                   if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+                  const finalOrder = dragBandOrderRef.current;
+                  dragBandOrderRef.current = undefined;
+                  setDragBandOrder(undefined);
+                  setDraggingBandId(undefined);
+                  if (finalOrder && finalOrder.some((item, index) => item.id !== data.bandColours[index]?.id)) {
+                    const order = new Map(finalOrder.map((item, index) => [item.id, index]));
+                    void saveData((current) => ({
+                      ...current,
+                      bandColours: [...current.bandColours].sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity)),
+                    })).then((saved) => setBandMessage({ tone: saved ? 'success' : 'error', text: saved ? 'Band colour order saved.' : 'Band order could not be saved.' }));
+                  }
+                }}
+                onPointerCancel={() => {
+                  dragBandOrderRef.current = undefined;
+                  setDragBandOrder(undefined);
                   setDraggingBandId(undefined);
                 }}
-                onPointerCancel={() => setDraggingBandId(undefined)}
                 onKeyDown={(event) => {
                   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
                   event.preventDefault();

@@ -16,11 +16,16 @@ export function RemoteBackupPanel({ onRestore }: { onRestore: (data: AppData) =>
   const configured = Boolean(remoteConfiguration());
   useEffect(() => {
     let cancelled = false;
+    void offlineDb.preferences.get('remote-enabled').then((pref) => {
+      if (!cancelled && configured && pref?.value === true) setEnabled(true);
+    }).catch(() => { if (!cancelled) setMessage('Remote settings could not be read.'); });
+    return () => { cancelled = true; };
+  }, [configured]);
+  useEffect(() => {
+    if (!configured || !enabled) return;
+    let cancelled = false;
     let unsubscribe: (() => void) | undefined;
-    void offlineDb.preferences.get('remote-enabled').then(async (pref) => {
-      if (cancelled || !configured || pref?.value !== true) return;
-      setEnabled(true);
-      const db = await remoteClient();
+    void remoteClient().then(async (db) => {
       const result = await db.auth.getSession();
       if (cancelled) return;
       setSignedIn(Boolean(result.data.session));
@@ -28,7 +33,7 @@ export function RemoteBackupPanel({ onRestore }: { onRestore: (data: AppData) =>
       unsubscribe = () => data.subscription.unsubscribe();
     }).catch(() => { if (!cancelled) setMessage('Remote settings could not be read.'); });
     return () => { cancelled = true; unsubscribe?.(); };
-  }, [configured]);
+  }, [configured, enabled]);
   useEffect(() => {
     const reset = () => setReviewed(false);
     window.addEventListener('backup-stream-reset', reset);
@@ -47,8 +52,16 @@ export function RemoteBackupPanel({ onRestore }: { onRestore: (data: AppData) =>
         const next = event.target.checked;
         void run(async () => {
           await offlineDb.preferences.put({ key: 'remote-enabled', value: next });
-          if (!next) { await pauseRemoteBackup(); await (await remoteClient()).auth.signOut({ scope: 'local' }); setSignedIn(false); }
-          setEnabled(next);
+          if (!next) {
+            await pauseRemoteBackup();
+            setEnabled(false);
+            setSignedIn(false);
+            setReviewed(false);
+            try { await (await remoteClient()).auth.signOut({ scope: 'local' }); }
+            catch { /* Local preference is already disabled; sign-out can wait until online. */ }
+            return;
+          }
+          setEnabled(true);
           setReviewed(false);
         });
       }} />Enable optional remote backup</label>

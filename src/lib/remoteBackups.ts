@@ -3,25 +3,41 @@ import { createId } from '../domain/ids';
 import { createJsonExport } from '../domain/export';
 import { canonicalJson } from './backupFormat';
 import { offlineDb, type AppSnapshot } from './offlineDb';
-import { verifyBackupFile } from './fileBackups';
+import { verifyBackupFile, type VerifiedFileBackup } from './fileBackups';
 
 export interface RemoteEnvironment { VITE_BACKUP_APP_ORIGIN?: string; VITE_BACKUP_SUPABASE_URL?: string; VITE_BACKUP_SUPABASE_PUBLISHABLE_KEY?: string }
+function isLoopbackHost(hostname: string): boolean {
+  return hostname === '127.0.0.1' || hostname === 'localhost';
+}
 export function remoteConfiguration(env: RemoteEnvironment = import.meta.env, origin = window.location.origin) {
   try {
     const app = new URL(env.VITE_BACKUP_APP_ORIGIN ?? '');
     const api = new URL(env.VITE_BACKUP_SUPABASE_URL ?? '');
     const key = env.VITE_BACKUP_SUPABASE_PUBLISHABLE_KEY;
     if (!key?.startsWith('sb_publishable_') || app.origin !== origin || app.hostname.endsWith('.github.io') ||
-      (api.protocol !== 'https:' && api.hostname !== '127.0.0.1' && api.hostname !== 'localhost')) return null;
+      (app.protocol !== 'https:' && !isLoopbackHost(app.hostname)) ||
+      (api.protocol !== 'https:' && !isLoopbackHost(api.hostname))) return null;
     return { url: api.origin, key };
   } catch { return null; }
 }
 let client: Promise<SupabaseClient> | undefined;
+let uploadTail: Promise<unknown> = Promise.resolve();
 export function remoteClient(): Promise<SupabaseClient> {
   const config = remoteConfiguration();
   if (!config) throw new Error('Remote backup requires a configured dedicated origin.');
-  client ??= import('@supabase/supabase-js').then(({ createClient }) => createClient(config.url, config.key, { auth: { flowType: 'pkce', detectSessionInUrl: true },
-    global: { fetch: (input, init) => fetch(input, { ...init, signal: AbortSignal.timeout(15_000) }) } }));
+  client ??= import('@supabase/supabase-js').then(({ createClient }) => createClient(config.url, config.key, {
+    auth: { flowType: 'pkce', detectSessionInUrl: true },
+    global: {
+      fetch: (input, init) => {
+        const timeout = AbortSignal.timeout(15_000);
+        const signal = init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
+        return fetch(input, { ...init, signal });
+      },
+    },
+  })).catch((error: unknown) => {
+    client = undefined;
+    throw error;
+  });
   return client;
 }
 export interface RemoteSnapshot {
@@ -49,6 +65,12 @@ export async function readRemoteBackup(deviceId: string, id: string): Promise<un
   return result.data.payload;
 }
 
+export async function isRemoteBackupActive(): Promise<boolean> {
+  if (!remoteConfiguration()) return false;
+  return (await offlineDb.preferences.get('remote-enabled'))?.value === true &&
+    (await offlineDb.preferences.get('remote-approved'))?.value === true;
+}
+
 export async function enableRemoteStream(): Promise<void> {
   // Explicit user action after remote history has been reviewed. A fresh local
   // database or reset never starts publishing starter data by itself.
@@ -60,9 +82,8 @@ export async function pauseRemoteBackup(): Promise<void> {
   window.dispatchEvent(new Event('backup-target-changed'));
 }
 
-export async function backupToRemote(snapshot: AppSnapshot, pinned = false): Promise<boolean> {
-  if (!remoteConfiguration() || !navigator.onLine || (await offlineDb.preferences.get('remote-enabled'))?.value !== true ||
-    (await offlineDb.preferences.get('remote-approved'))?.value !== true) return false;
+async function performRemoteBackup(snapshot: AppSnapshot, pinned: boolean): Promise<boolean> {
+  if (!navigator.onLine || !(await isRemoteBackupActive())) return false;
   const db = await remoteClient();
   const { data, error: authError } = await db.auth.getUser();
   if (authError || !data.user) throw new Error('Remote backup needs sign-in. Your workout is saved locally.');
@@ -89,8 +110,21 @@ export async function backupToRemote(snapshot: AppSnapshot, pinned = false): Pro
   const readBack = await db.from('backup_snapshots').select('payload').eq('user_id', data.user.id).eq('device_id', deviceId).eq('id', id).single();
   if (readBack.error) throw new Error('Remote upload could not be verified.');
   await verifyBackupFile(JSON.stringify(readBack.data.payload), snapshot);
-  await offlineDb.preferences.put({ key: 'last-remote-backup', value: { snapshotId: snapshot.snapshotId, revision: snapshot.revision, savedAt: snapshot.updatedAt, verifiedAt: new Date().toISOString() } });
+  const verified: VerifiedFileBackup = { snapshotId: snapshot.snapshotId, revision: snapshot.revision, savedAt: snapshot.updatedAt, verifiedAt: new Date().toISOString() };
+  await offlineDb.transaction('rw', offlineDb.preferences, async () => {
+    const previous = (await offlineDb.preferences.get('last-remote-backup'))?.value as VerifiedFileBackup | undefined;
+    if (!previous || snapshot.revision >= previous.revision) {
+      await offlineDb.preferences.put({ key: 'last-remote-backup', value: verified });
+    }
+  });
   window.dispatchEvent(new Event('file-backup-updated'));
-  await db.rpc('prune_my_backup_snapshots', { target_device: deviceId });
+  // Retention runs after verification; cleanup errors must not invalidate a verified backup.
+  await Promise.resolve(db.rpc('prune_my_backup_snapshots', { target_device: deviceId })).catch(() => undefined);
   return true;
+}
+
+export function backupToRemote(snapshot: AppSnapshot, pinned = false): Promise<boolean> {
+  const operation = uploadTail.catch(() => undefined).then(() => performRemoteBackup(snapshot, pinned));
+  uploadTail = operation;
+  return operation;
 }

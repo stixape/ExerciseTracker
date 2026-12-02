@@ -73,4 +73,18 @@ describe('versioned remote uploads', () => {
     expect(saved.revision).toBe(2);
     expect((await offlineDb.preferences.get('last-remote-backup'))).toBeUndefined();
   });
+
+  it('serializes concurrent uploads, preserves newer last-remote-backup, and ignores prune failures after verification', async () => {
+    const first = await commitAppData(createDefaultAppData('local-user'), null);
+    const second = await commitAppData({ ...first.data, settings: { hideRestTimes: true } }, 1);
+    service.client.rpc.mockRejectedValueOnce(new Error('Synthetic prune timeout'));
+
+    const [newerResult, olderResult] = await Promise.all([backupToRemote(second), backupToRemote(first)]);
+    expect(newerResult).toBe(true);
+    expect(olderResult).toBe(true);
+    expect((await offlineDb.preferences.get('last-remote-backup'))?.value).toMatchObject({
+      snapshotId: second.snapshotId,
+      revision: second.revision,
+    });
+  });
 });

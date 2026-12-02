@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import { Check, Clock3, Pause, RotateCcw, SkipForward, Trash2 } from 'lucide-react';
 import { sessionWorkoutDate, weekdayName } from '../../domain/calendar';
 import { advanceInterval, pauseInterval, resumeInterval, skipIntervalRest, startInterval, type IntervalUpdate } from '../../domain/interval';
+import { planStartIssue } from '../../domain/plan';
 import { formatDuration } from '../../domain/rest';
 import { completeSessionIfDone, completeSet, createActiveRest, createSessionFromDay, logRestEvent, uncompleteSet, updateExerciseNotes } from '../../domain/session';
 import type { ActiveRest, ActiveWorkout, AppData, BandColour, Modifier, SessionSet, SetValues, TemplateDay, WorkoutSession } from '../../domain/types';
@@ -187,7 +188,13 @@ export function WorkoutPage() {
     const confirmed = window.confirm(`Restart ${session.label}? All set entries from this workout will be cleared.`);
     if (!confirmed) return;
     const latestDay = data.template.days.find((item) => item.id === session.templateDayId) ?? session.snapshot;
-    if (!latestDay.exercises.length || !latestDay.exercises.some((exercise) => exercise.sets.length)) return;
+    const issue = !latestDay.exercises.length || !latestDay.exercises.some((exercise) => exercise.sets.length)
+      ? 'Add an exercise in Plan before restarting this workout.'
+      : planStartIssue(latestDay);
+    if (issue) {
+      window.alert(issue);
+      return;
+    }
     saveData((current) => ({ ...current, activeWorkout: {
       session: createSessionFromDay({ ...latestDay, label: weekdayName(latestDay.weekday) }, new Date(), sessionWorkoutDate(session)),
     } }));
@@ -218,6 +225,7 @@ export function WorkoutPage() {
   if (activeWorkout?.activeRest && !data.settings.hideRestTimes) {
     return (
       <RestScreen
+        key={activeWorkout.activeRest.afterSessionSetId}
         rest={activeWorkout.activeRest}
         session={session}
         bandColours={data.bandColours}
@@ -536,22 +544,37 @@ function RestScreen({
 }) {
   const [remaining, setRemaining] = useState(() => Math.max(0, Math.ceil((new Date(rest.endsAt).getTime() - Date.now()) / 1000)));
   const alarmPlayedRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
   const nextSet = session.sets.find((set) => set.id === rest.nextSetId);
 
   useEffect(() => {
+    onCompleteRef.current = onComplete;
+  }, [onComplete]);
+
+  useEffect(() => {
+    const endsAtMs = Date.parse(rest.endsAt);
+    const complete = (playAlarm: boolean) => {
+      if (alarmPlayedRef.current) return;
+      alarmPlayedRef.current = true;
+      if (playAlarm) void playRestAlarm();
+      onCompleteRef.current();
+    };
+    if (Date.now() >= endsAtMs) {
+      complete(false);
+      return;
+    }
     const interval = window.setInterval(() => {
-      const nextRemaining = Math.max(0, Math.ceil((new Date(rest.endsAt).getTime() - Date.now()) / 1000));
+      const now = Date.now();
+      const nextRemaining = Math.max(0, Math.ceil((endsAtMs - now) / 1000));
       setRemaining(nextRemaining);
-      if (nextRemaining === 0 && !alarmPlayedRef.current) {
-        alarmPlayedRef.current = true;
+      if (nextRemaining === 0) {
         window.clearInterval(interval);
-        playRestAlarm();
-        onComplete();
+        complete(now - endsAtMs < 1_000);
       }
     }, 250);
 
     return () => window.clearInterval(interval);
-  }, [onComplete, rest.endsAt]);
+  }, [rest.endsAt]);
 
   return (
     <section className="focused-workout-screen rest-screen" aria-label="Rest period">

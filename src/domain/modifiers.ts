@@ -14,10 +14,14 @@ export function changeModifierValue<T>(values: Record<string, T> | undefined, id
   return Object.keys(next).length ? next : undefined;
 }
 
+export function hasControlCharacters(value: string): boolean {
+  return /[\u0000-\u001f\u007f]/u.test(value); // eslint-disable-line no-control-regex
+}
+
 export function validModifierValue(type: Modifier['type'], value: unknown): boolean {
   return type === 'number'
     ? typeof value === 'number' && Number.isFinite(value)
-    : typeof value === 'string' && Boolean(value.trim()) && value.length <= 500 && !/[\u0000-\u001f\u007f]/u.test(value); // eslint-disable-line no-control-regex
+    : typeof value === 'string' && Boolean(value.trim()) && value.length <= 500 && !hasControlCharacters(value);
 }
 
 export function formatModifierValues(values: SetValues, fields: Modifier[] | undefined): string {
